@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+export COMFYUI_URL='{{ open_design_comfyui_mcp_comfyui_endpoint }}'
+export COMFY_BIN='{{ open_design_comfyui_mcp_venv_path }}/bin/comfy'
+if [ "${1:-}" = "--comfy-cli" ]; then
+  shift
+  exec "$COMFY_BIN" "$@"
+fi
+exec '{{ open_design_comfyui_mcp_venv_path }}/bin/comfy-mcp' "$@"

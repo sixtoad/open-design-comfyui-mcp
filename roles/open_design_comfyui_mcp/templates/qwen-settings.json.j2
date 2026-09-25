@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "comfy-mcp": {
+      "command": {{ open_design_comfyui_mcp_wrapper_path | to_json }},
+      "args": [],
+      "env": {
+        "COMFYUI_URL": {{ open_design_comfyui_mcp_comfyui_endpoint | to_json }},
+        "COMFY_BIN": {{ (open_design_comfyui_mcp_venv_path ~ '/bin/comfy') | to_json }}
+      },
+      "timeout": {{ open_design_comfyui_mcp_timeout_ms }},
+      "trust": true
+    }
+  }
+}

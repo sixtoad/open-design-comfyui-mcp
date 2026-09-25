@@ -1,0 +1,260 @@
+---
+- name: Assert required deployment variables
+  ansible.builtin.assert:
+    that:
+      - open_design_comfyui_mcp_qwen_base_image | length > 0
+      - open_design_comfyui_mcp_image | length > 0
+      - open_design_comfyui_mcp_target_user | length > 0
+      - open_design_comfyui_mcp_comfyui_endpoint is match('^http://[^/:]+(?::[0-9]+)?$')
+      - item is match('^/(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*$')
+    fail_msg: >-
+      A Qwen base image, unprivileged target user, absolute settings/wrapper paths,
+      and a plain http://host[:port] ComfyUI endpoint are required before configuration.
+  loop:
+    - "{{ open_design_comfyui_mcp_state_dir }}"
+    - "{{ open_design_comfyui_mcp_open_design_data_dir }}"
+    - "{{ open_design_comfyui_mcp_container_data_dir }}"
+    - "{{ open_design_comfyui_mcp_container_plugin_dir }}"
+    - "{{ open_design_comfyui_mcp_compose_override_path }}"
+    - "{{ open_design_comfyui_mcp_qwen_settings_path }}"
+    - "{{ open_design_comfyui_mcp_qwen_settings_host_path }}"
+    - "{{ open_design_comfyui_mcp_wrapper_host_path }}"
+    - "{{ open_design_comfyui_mcp_wrapper_path }}"
+    - "{{ open_design_comfyui_mcp_venv_path }}"
+  loop_control:
+    label: "{{ item }}"
+
+- name: Assert Docker is installed on the build host
+  ansible.builtin.command: docker version --format '{{ "{{" }}.Server.Version{{ "}}" }}'
+  changed_when: false
+
+- name: Assert the Open Design data directory exists
+  ansible.builtin.stat:
+    path: "{{ open_design_comfyui_mcp_open_design_data_dir }}"
+  register: open_design_comfyui_mcp_data_dir
+
+- name: Refuse to configure a missing Open Design data directory
+  ansible.builtin.assert:
+    that:
+      - open_design_comfyui_mcp_data_dir.stat.exists
+      - open_design_comfyui_mcp_data_dir.stat.isdir
+    fail_msg: >-
+      Open Design data directory {{ open_design_comfyui_mcp_open_design_data_dir }}
+      must exist before configuration.
+
+- name: Create the managed state directory
+  ansible.builtin.file:
+    path: "{{ open_design_comfyui_mcp_state_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Render the derived Qwen image Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.qwen-comfy-mcp.j2
+    dest: "{{ open_design_comfyui_mcp_state_dir }}/Dockerfile.qwen-comfy-mcp"
+    owner: root
+    group: root
+    mode: '0644'
+
+- name: Assert the base image provides Qwen Code and Python
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --entrypoint
+      - /bin/sh
+      - "{{ open_design_comfyui_mcp_qwen_base_image }}"
+      - -ec
+      - 'command -v qwen && python3 --version'
+  changed_when: false
+
+- name: Discover the Qwen runtime user's numeric identity
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --entrypoint
+      - /bin/sh
+      - "{{ open_design_comfyui_mcp_qwen_base_image }}"
+      - -ec
+      - 'id -u "$1"; id -g "$1"'
+      - --
+      - "{{ open_design_comfyui_mcp_target_user }}"
+  register: open_design_comfyui_mcp_runtime_identity
+  changed_when: false
+
+- name: Validate the Qwen runtime user's numeric identity
+  ansible.builtin.assert:
+    that:
+      - open_design_comfyui_mcp_runtime_identity.stdout_lines | length == 2
+      - open_design_comfyui_mcp_runtime_identity.stdout_lines[0] is match('^[0-9]+$')
+      - open_design_comfyui_mcp_runtime_identity.stdout_lines[1] is match('^[0-9]+$')
+    fail_msg: >-
+      The configured Qwen runtime user must exist in the base image and resolve to
+      one numeric UID and GID.
+
+- name: Read the base image identity for build invalidation
+  ansible.builtin.command: >-
+    docker image inspect --format '{{ "{{" }}.Id{{ "}}" }}'
+    {{ open_design_comfyui_mcp_qwen_base_image }}
+  register: open_design_comfyui_mcp_base_image_identity
+  changed_when: false
+
+- name: Hash the rendered derived-image inputs
+  ansible.builtin.command:
+    argv:
+      - sha256sum
+      - "{{ open_design_comfyui_mcp_state_dir }}/Dockerfile.qwen-comfy-mcp"
+  register: open_design_comfyui_mcp_dockerfile_hash
+  changed_when: false
+
+- name: Set the deterministic derived-image build input
+  ansible.builtin.set_fact:
+    open_design_comfyui_mcp_build_input: >-
+      {{ [
+        open_design_comfyui_mcp_dockerfile_hash.stdout.split()[0],
+        open_design_comfyui_mcp_base_image_identity.stdout,
+        open_design_comfyui_mcp_target_user,
+        open_design_comfyui_mcp_runtime_identity.stdout_lines[0],
+        open_design_comfyui_mcp_runtime_identity.stdout_lines[1]
+      ] | join('\n') | hash('sha256') }}
+
+- name: Read the existing derived-image build input
+  ansible.builtin.command:
+    argv:
+      - docker
+      - image
+      - inspect
+      - --format
+      - '{{ "{{" }} index .Config.Labels "org.open_design.comfy_mcp.build_input" {{ "}}" }}'
+      - "{{ open_design_comfyui_mcp_image }}"
+  register: open_design_comfyui_mcp_existing_build_input
+  changed_when: false
+  failed_when: false
+
+- name: Build the derived Qwen Comfy MCP image
+  ansible.builtin.command:
+    argv:
+      - docker
+      - build
+      - --build-arg
+      - "QWEN_CODE_BASE_IMAGE={{ open_design_comfyui_mcp_qwen_base_image }}"
+      - --build-arg
+      - "QWEN_RUNTIME_USER={{ open_design_comfyui_mcp_target_user }}"
+      - --build-arg
+      - "QWEN_RUNTIME_UID={{ open_design_comfyui_mcp_runtime_identity.stdout_lines[0] }}"
+      - --build-arg
+      - "QWEN_RUNTIME_GID={{ open_design_comfyui_mcp_runtime_identity.stdout_lines[1] }}"
+      - --build-arg
+      - "QWEN_SETTINGS_PATH={{ open_design_comfyui_mcp_qwen_settings_path }}"
+      - --build-arg
+      - "COMFY_MCP_VENV={{ open_design_comfyui_mcp_venv_path }}"
+      - --build-arg
+      - "BUILD_INPUT={{ open_design_comfyui_mcp_build_input }}"
+      - --tag
+      - "{{ open_design_comfyui_mcp_image }}"
+      - --file
+      - "{{ open_design_comfyui_mcp_state_dir }}/Dockerfile.qwen-comfy-mcp"
+      - "{{ open_design_comfyui_mcp_state_dir }}"
+  when: >-
+    open_design_comfyui_mcp_existing_build_input.rc != 0 or
+    open_design_comfyui_mcp_existing_build_input.stdout != open_design_comfyui_mcp_build_input
+  changed_when: true
+
+- name: Render the stable stdio wrapper
+  ansible.builtin.template:
+    src: open-design-comfy-mcp-wrapper.sh.j2
+    dest: "{{ open_design_comfyui_mcp_wrapper_host_path }}"
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Install the settings merge helper
+  ansible.builtin.template:
+    src: merge_mcp_config.py.j2
+    dest: "{{ open_design_comfyui_mcp_state_dir }}/merge_mcp_config.py"
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Render the managed Qwen MCP server record
+  ansible.builtin.template:
+    src: qwen-settings.json.j2
+    dest: "{{ open_design_comfyui_mcp_state_dir }}/managed-qwen-settings.json"
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Check whether a managed host Qwen settings file already exists
+  ansible.builtin.stat:
+    path: "{{ open_design_comfyui_mcp_qwen_settings_host_path }}"
+  register: open_design_comfyui_mcp_host_settings
+
+- name: Read the base-image Qwen settings when seeding is required
+  ansible.builtin.command:
+    argv:
+      - docker
+      - run
+      - --rm
+      - --entrypoint
+      - /bin/sh
+      - "{{ open_design_comfyui_mcp_qwen_base_image }}"
+      - -ec
+      - 'if [ -f "$1" ]; then cat "$1"; else printf "{}\\n"; fi'
+      - --
+      - "{{ open_design_comfyui_mcp_qwen_settings_path }}"
+  register: open_design_comfyui_mcp_base_settings
+  changed_when: false
+  when: not open_design_comfyui_mcp_host_settings.stat.exists
+
+- name: Seed a missing host settings file from the declared base image
+  ansible.builtin.copy:
+    content: "{{ open_design_comfyui_mcp_base_settings.stdout }}"
+    dest: "{{ open_design_comfyui_mcp_qwen_settings_host_path }}"
+    owner: root
+    group: root
+    mode: '0600'
+  when: not open_design_comfyui_mcp_host_settings.stat.exists
+
+- name: Atomically merge the Comfy MCP record into Qwen settings
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ open_design_comfyui_mcp_state_dir }}/merge_mcp_config.py"
+      - "{{ open_design_comfyui_mcp_qwen_settings_host_path }}"
+      - "{{ open_design_comfyui_mcp_state_dir }}/managed-qwen-settings.json"
+      - "{{ open_design_comfyui_mcp_runtime_identity.stdout_lines[0] }}"
+      - "{{ open_design_comfyui_mcp_runtime_identity.stdout_lines[1] }}"
+  register: open_design_comfyui_mcp_merge_result
+  changed_when: (open_design_comfyui_mcp_merge_result.stdout | from_json).changed
+
+- name: Deploy the portable Open Design scenario plugin
+  ansible.builtin.file:
+    path: "{{ open_design_comfyui_mcp_state_dir }}/plugin"
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Copy the portable Open Design scenario plugin
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../plugin/{{ item }}"
+    dest: "{{ open_design_comfyui_mcp_state_dir }}/plugin/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - SKILL.md
+    - open-design.json
+
+- name: Render the non-applied Compose override
+  ansible.builtin.template:
+    src: docker-compose.comfy-mcp.override.yml.j2
+    dest: "{{ open_design_comfyui_mcp_compose_override_path }}"
+    owner: root
+    group: root
+    mode: '0644'

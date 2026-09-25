@@ -1,0 +1,13 @@
+# This file is intentionally not applied by this role. Attach it to the owner
+# deployment only after that deployment can reach COMFYUI_URL.
+services:
+  {{ open_design_comfyui_mcp_compose_service }}:
+    image: {{ open_design_comfyui_mcp_image }}
+    environment:
+      COMFYUI_URL: {{ open_design_comfyui_mcp_comfyui_endpoint | quote }}
+      QWEN_CODE_SYSTEM_SETTINGS_PATH: {{ open_design_comfyui_mcp_qwen_settings_path | quote }}
+    volumes:
+      - {{ open_design_comfyui_mcp_qwen_settings_host_path }}:{{ open_design_comfyui_mcp_qwen_settings_path }}:ro
+      - {{ open_design_comfyui_mcp_wrapper_host_path }}:{{ open_design_comfyui_mcp_wrapper_path }}:ro
+      - {{ open_design_comfyui_mcp_state_dir }}/plugin:{{ open_design_comfyui_mcp_container_plugin_dir }}:ro
+      - {{ open_design_comfyui_mcp_open_design_data_dir }}:{{ open_design_comfyui_mcp_container_data_dir }}

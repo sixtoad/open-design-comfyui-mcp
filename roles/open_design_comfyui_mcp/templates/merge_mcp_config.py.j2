@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""Atomically merge exactly one managed Qwen MCP server into settings JSON."""
+from __future__ import annotations
+
+import json
+import os
+import fcntl
+import stat
+import sys
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+MANAGED_SERVER_ID = "comfy-mcp"
+
+
+def load_json(path: Path, *, missing_is_empty: bool = False) -> dict:
+    if not path.exists():
+        if missing_is_empty:
+            return {}
+        raise FileNotFoundError(path)
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Malformed JSON in {path}: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"JSON object required in {path}")
+    return value
+
+
+def merge(settings: dict, managed: dict) -> dict:
+    servers = settings.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError("Qwen settings mcpServers must be an object")
+    managed_servers = managed.get("mcpServers", {})
+    record = managed_servers.get(MANAGED_SERVER_ID)
+    if not isinstance(record, dict):
+        raise ValueError("Managed Comfy MCP server record is missing or invalid")
+    result = dict(settings)
+    result_servers = dict(servers)
+    result_servers[MANAGED_SERVER_ID] = record
+    result["mcpServers"] = result_servers
+    return result
+
+
+@contextmanager
+def advisory_lock(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock_path = path.with_name(f".{path.name}.lock")
+    with lock_path.open("a", encoding="utf-8") as handle:
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def has_runtime_metadata(path: Path, uid: int, gid: int) -> bool:
+    if not path.exists():
+        return False
+    metadata = path.stat()
+    return metadata.st_uid == uid and metadata.st_gid == gid and stat.S_IMODE(metadata.st_mode) == 0o600
+
+
+def apply_runtime_metadata(path: Path, uid: int, gid: int) -> None:
+    os.chown(path, uid, gid)
+    os.chmod(path, 0o600)
+
+
+def atomic_write(path: Path, value: dict, uid: int, gid: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(value, indent=2, sort_keys=True) + "\n"
+    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(encoded)
+            handle.flush()
+            os.fchmod(handle.fileno(), 0o600)
+            os.fchown(handle.fileno(), uid, gid)
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
+        raise
+
+
+def report(changed: bool) -> None:
+    print(json.dumps({"changed": changed}, sort_keys=True))
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 5:
+        print(f"usage: {argv[0]} SETTINGS_PATH MANAGED_RECORD_PATH UID GID", file=sys.stderr)
+        return 2
+    settings_path, record_path = map(Path, argv[1:3])
+    try:
+        uid, gid = int(argv[3]), int(argv[4])
+        if uid < 0 or gid < 0:
+            raise ValueError("UID and GID must be non-negative")
+        with advisory_lock(settings_path):
+            settings = load_json(settings_path, missing_is_empty=True)
+            managed = load_json(record_path)
+            merged = merge(settings, managed)
+            if merged != settings:
+                atomic_write(settings_path, merged, uid, gid)
+                report(True)
+                return 0
+            if not has_runtime_metadata(settings_path, uid, gid):
+                apply_runtime_metadata(settings_path, uid, gid)
+                report(True)
+                return 0
+            report(False)
+    except (OSError, ValueError) as exc:
+        print(f"refusing to update {settings_path}: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

@@ -1,0 +1,24 @@
+ARG QWEN_CODE_BASE_IMAGE={{ open_design_comfyui_mcp_qwen_base_image }}
+FROM ${QWEN_CODE_BASE_IMAGE}
+
+ARG QWEN_RUNTIME_USER={{ open_design_comfyui_mcp_target_user }}
+ARG QWEN_RUNTIME_UID
+ARG QWEN_RUNTIME_GID
+ARG QWEN_SETTINGS_PATH
+ARG COMFY_MCP_VENV={{ open_design_comfyui_mcp_venv_path }}
+ARG BUILD_INPUT
+LABEL org.open_design.comfy_mcp.build_input="${BUILD_INPUT}"
+
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 --version \
+    && command -v qwen \
+    && mkdir -p "$(dirname "${QWEN_SETTINGS_PATH}")" \
+    && python3 -m venv "${COMFY_MCP_VENV}" \
+    && "${COMFY_MCP_VENV}/bin/pip" install --no-cache-dir "comfy-mcp" "comfy-cli>=1.14.0" \
+    && chown -R "${QWEN_RUNTIME_UID}:${QWEN_RUNTIME_GID}" "${COMFY_MCP_VENV}"
+
+ENV COMFY_BIN="${COMFY_MCP_VENV}/bin/comfy"
+USER ${QWEN_RUNTIME_USER}

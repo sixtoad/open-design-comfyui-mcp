@@ -1,0 +1,26 @@
+---
+# These are deliberately unset: the deployment owner must declare the actual
+# Qwen-capable base image and its unprivileged runtime account. The Dockerfile
+# returns to that account after installation.
+open_design_comfyui_mcp_qwen_base_image: ""
+open_design_comfyui_mcp_image: "open-design-qwen-comfy-mcp:latest"
+open_design_comfyui_mcp_target_user: ""
+
+# These host paths are deliberately explicit. The generated Compose override is
+# an attachment for a deployment owner to apply; this role never applies it.
+open_design_comfyui_mcp_state_dir: "/opt/open-design-comfyui-mcp"
+open_design_comfyui_mcp_open_design_data_dir: "/var/lib/open-design"
+open_design_comfyui_mcp_container_data_dir: "/app/data"
+open_design_comfyui_mcp_container_plugin_dir: "/app/plugins/open-design-comfy-mcp"
+open_design_comfyui_mcp_compose_service: "open-design-qwen"
+open_design_comfyui_mcp_compose_override_path: "/opt/open-design-comfyui-mcp/docker-compose.comfy-mcp.override.yml"
+
+# `qwen_settings_path` is the path inside the Qwen execution container. The
+# host copy is merged atomically and mounted by the generated override.
+open_design_comfyui_mcp_qwen_settings_path: "/etc/qwen-code/settings.json"
+open_design_comfyui_mcp_qwen_settings_host_path: "/opt/open-design-comfyui-mcp/qwen-settings.json"
+open_design_comfyui_mcp_wrapper_host_path: "/opt/open-design-comfyui-mcp/open-design-comfy-mcp"
+open_design_comfyui_mcp_wrapper_path: "/usr/local/bin/open-design-comfy-mcp"
+open_design_comfyui_mcp_venv_path: "/opt/comfy-mcp-venv"
+open_design_comfyui_mcp_comfyui_endpoint: "http://comfyui:8188"
+open_design_comfyui_mcp_timeout_ms: 120000

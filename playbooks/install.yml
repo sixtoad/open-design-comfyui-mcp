@@ -1,0 +1,7 @@
+---
+- name: Install the Open Design ComfyUI MCP execution boundary
+  hosts: open_design_qwen
+  become: true
+  gather_facts: true
+  roles:
+    - role: open_design_comfyui_mcp
