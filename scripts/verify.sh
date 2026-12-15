@@ -20,6 +20,33 @@ wrapper = (root / "roles/open_design_comfyui_mcp/templates/open-design-comfy-mcp
 settings = (root / "roles/open_design_comfyui_mcp/templates/qwen-settings.json.j2").read_text()
 if "comfy-mcp" not in wrapper or "--comfy-cli" not in wrapper or "comfy-mcp" not in settings:
     raise SystemExit("wrapper and Qwen MCP record disagree")
+guide_path = root / "docs/deployment.md"
+if not guide_path.is_file():
+    raise SystemExit("deployment guide is missing")
+guide = guide_path.read_text()
+example_inventory = (root / "inventories/example/hosts.yml").read_text()
+for expected in (
+    'open_design_comfyui_mcp_open_design_data_dir: ""',
+    'open_design_comfyui_mcp_comfyui_endpoint: ""',
+):
+    if expected not in example_inventory:
+        raise SystemExit(f"example inventory is missing required safe placeholder: {expected}")
+for expected in (
+    "open_design_comfyui_mcp_target_user",
+    "generated but not applied",
+    "command -v apt-get",
+    "project `media/` write access",
+    "unauthenticated HTTP `200`",
+    "atomically merges only `mcpServers.comfy-mcp`",
+    "Workflow discovery and validation remain local",
+    "remote-only deployment is not a",
+    "changed build input rebuilds the derived image",
+    "detach the override first",
+    "https://github.com/QwenLM/qwen-code",
+    "https://github.com/Comfy-Org/comfy-mcp",
+):
+    if expected not in guide:
+        raise SystemExit(f"deployment guide is missing safety anchor: {expected}")
 PY
 
-echo "verified manifest, scenario, wrapper, and Qwen record references"
+echo "verified manifest, scenario, wrapper, Qwen record, and deployment-guide safety anchors"

@@ -4,6 +4,10 @@ An isolated deployment bundle that makes the official `comfy-mcp` server availab
 to Qwen Code running in an Open Design-compatible container. It does not modify
 Open Design, install ComfyUI, download models, or restart any deployment.
 
+For the deployment contract, preflight, owner-controlled attachment, smoke
+checks, remote-mode limitation, lifecycle, and upstream provenance, read the
+[deployment guide](docs/deployment.md) before applying the role.
+
 ## Architecture
 
 The Ansible role builds a Qwen-derived image from an explicit base image. It adds
@@ -25,25 +29,27 @@ workflow before submission, wait for a completed job, and copy successful output
 into the active project's `media/` directory. Original ComfyUI outputs remain in
 place.
 
-## Prerequisites and supported runtime
+## Quick start and supported runtime
 
 Only a Qwen Code-capable Open Design custom image or writable Qwen container is
 supported. The base image and actual non-root runtime user are required inventory
 variables; no default assumes that the upstream image has a `qwen` user. The image
 must provide `qwen`, `python3`, `/bin/sh`, and Debian `apt`; the role installs
 `python3-venv`. The target host needs Docker, Ansible, a writable state directory,
-and an existing Open Design data directory. The operator must make the selected
-ComfyUI endpoint reachable from the attached container. `COMFYUI_URL` must be a
-plain `http://host[:port]` value: HTTPS URLs and URL paths are not accepted by the
-official `comfy-mcp` remote connection.
+and an existing Open Design data directory. `COMFYUI_URL` must be a private, plain
+`http://host[:port]` value: HTTPS URLs and URL paths are not accepted by the
+official `comfy-mcp` remote connection. Before attaching anything, demonstrate
+container reachability to that endpoint and project `media/` write access for the
+configured non-root Qwen user; the detailed guide defines these gates.
 
 `trust: true` in the Qwen MCP record lets Qwen invoke this local stdio server. Treat
 the wrapper and endpoint as executable capability: review overrides and restrict
 container networking to the intended ComfyUI service.
 
-## Install
+## Generate and attach
 
-1. Copy `inventories/example/hosts.yml` and set a real target. Supply values for
+1. Copy `inventories/example/hosts.yml` to a private inventory and replace its
+   deliberately non-routable placeholder. Supply values for
    `open_design_comfyui_mcp_qwen_base_image`, `open_design_comfyui_mcp_target_user`,
    `open_design_comfyui_mcp_open_design_data_dir`, and
    `open_design_comfyui_mcp_comfyui_endpoint` in inventory or group variables.
@@ -51,25 +57,26 @@ container networking to the intended ComfyUI service.
 
    ```bash
    ansible-playbook --syntax-check -i inventories/example/hosts.yml playbooks/install.yml
-   ansible-playbook -i inventories/hosts.yml playbooks/install.yml
+   ansible-playbook -i inventories/OWNER_MANAGED_HOSTS.yml playbooks/install.yml
    ```
 
-3. Review the generated `docker-compose.comfy-mcp.override.yml`. Attach it to the
-   owner deployment; this repository never attaches it, changes network policy, or
-   restarts a service. From that container, use the managed wrapper to check
-   `comfy-mcp --version` without starting the stdio server. Use
-   `open-design-comfy-mcp --comfy-cli --version` for the virtualenv's configured
-   `comfy` binary.
+3. Review the generated `docker-compose.comfy-mcp.override.yml`. It is generated
+   but not applied. The deployment owner alone attaches it through their existing
+   Compose/change-control process; this repository never attaches it, changes
+   network policy, or restarts a service. After owner attachment, check
+   `open-design-comfy-mcp --version` and
+   `open-design-comfy-mcp --comfy-cli --version` from the Qwen container.
 
-Before attaching the override, ensure the Qwen runtime user has write access to the
-active Open Design project's `media/` directory through the mounted data directory.
+Follow [the deployment guide](docs/deployment.md) for the required preflight,
+remote ComfyUI validation limitation, and observable first-run results.
 
 ## Rollback
 
-Detach the Compose override, then remove the derived image and the managed state
-directory if no longer needed. If retaining the Qwen settings file, remove only its
-`mcpServers.comfy-mcp` record with a JSON-aware editor. Do not delete unrelated MCP
-records or the Open Design project data directory.
+Detach the Compose override first, then remove the derived image and managed state
+directory only if no longer needed. If retaining the Qwen settings file, remove
+only its `mcpServers.comfy-mcp` record with a JSON-aware editor. Do not delete
+unrelated MCP records or Open Design project data. The full rollback and upgrade
+sequence is in [the deployment guide](docs/deployment.md).
 
 ## Verification
 
